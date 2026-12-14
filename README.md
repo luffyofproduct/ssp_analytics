@@ -1,58 +1,71 @@
-## Our dbt Project
-This repository consists of a [dbt](https://www.getdbt.com/) project that transforms raw data sources into clear, formatted models for Analytics.
+# ssp_analytics
 
-To learn more about the overall architecture design & strategy can be found in our centralized handbook:
-- [Data Architecture Handbook](https://docs.google.com/document/d/1bYec53rXu06qBMknMgoSoQPE69i645iqEcNlCoM4CcQ/edit?usp=sharing)
+A self-hosted [dbt](https://www.getdbt.com/) project that turns raw NBA game data into a small dimensional warehouse and one reporting table, on Postgres.
 
-### Sources:
-Raw, unformatted data loaded directly from source systems using various data tools.
-- `nba_data` - The primary source of NBA statistics data captured from an API & loaded via Airbyte.
-    - Schema: `analytics.raw_nba_data`
-- `google_sheets` - Internally maintained reference sheets related to the project & loaded via Airbyte.
-    - Schema: `analytics.raw_google_sheets`
+I built it in 2024 to practise the full analytics-engineering loop: sources, staging, a star schema, tests, documentation, and CI/CD with GitHub Actions.
 
+## What it produces
 
-### Environments:
-Transformed data models built via dbt with 3 distinct environments to enable a sustainable development workflow.
-- **Development**
-   - Schema: `analytics.dev_[your-name]`
-   - One per developer to avoid conflicts or overriding changes during development.
-- **CI**
-   - Schema: `analytics.ci`
-   - An isolated schema created specifically for testing Pull Request changes to ensure quality.
-- **Production**
-   - Schemas: 
-        - `analytics.staging`
-        - `analytics.warehouse`
-        - `analytics.marts`
-   - Separation by layer for easier navigation and permission management.
+`nba_games_detail` is the reporting table: one row per game played, with the date, both teams (name, head coach, general manager, division, conference), the score by quarter and overtime, the point differential, and who won.
 
-### How to Get Started?
-1. Create your local development environment
-   - Use a local IDE (ex. VS Code), dbt Cloud or GitHub Codespaces
-2. Clone the current repo (or create a new one)
-   - Checkout the `main` branch and run `git pull` to sync changes
-3. Create a New Branch for your new changes
-   - First, run `git branch your_branch_name` to create a new branch
-   - Then run `git checkout your_branch_name` to switch to it
-4. Start developing!
-   - Commit & Sync all changes to your branch during development
-   - *IMPORTANT* - All changes should follow the team [Style Guide](_project_docs/style_guide.md)
-5. Create Pull Request
-   - When development is complete, Push your branch to GitHub & create a request
-   - Request peer reviews & confirm  automated CI jobs succeed
-6. Merge changes to the `main` branch
-   - Confirm automated post-merge jobs succeed
-7. Get latest changes in your local environment
-   - Checkout the `main` branch in your local terminal
-   - Run "git pull" to sync the latest version of the code
-8. Continue to develop & repeat the process
+## How the data flows
 
-### Notes
-- Provide any other important call-outs of platform-specific information here.
+```
+raw_nba (API, loaded by Airbyte)          raw_google_sheets (reference sheets, loaded by Airbyte)
+  games_response, teams_response            franchise_active, franchise_coaches, franchise_general_managers
+            │                                              │
+            └──────────────── staging (views) ─────────────┘
+                 stg_nba__games, stg_nba__teams,
+                 stg_gsheets__franchise_actives / _head_coaches / _general_managers
+                                   │
+                          warehouse (tables)
+                 dim_teams, dim_games, dim_calendar_dates, fct_games_played
+                                   │
+                            marts (tables)
+                             nba_games_detail
+```
 
-### Resources:
-- Learn more about dbt [in the docs](https://docs.getdbt.com/docs/introduction)
-- Check out [Discourse](https://discourse.getdbt.com/) for commonly asked questions and answers
-- Join the [chat](https://community.getdbt.com/) on Slack for live discussions and support
-- Check out [the blog](https://blog.getdbt.com/) for the latest news on dbt's development and best practices
+| Layer | Materialized as | What it does |
+|---|---|---|
+| `staging` | views | Unpacks the raw JSON API responses, then renames and types the columns, one model per source table. |
+| `warehouse` | tables | A star schema: three dimensions and one fact table, joined on surrogate keys from `dbt_utils.generate_surrogate_key`. |
+| `marts` | tables | Joins the fact table back to its dimensions into one wide table for reporting. |
+
+## Environments
+
+The `generate_schema_name` macro decides where models are built:
+
+- **Production** (`prod` target): each layer gets its own schema, `staging`, `warehouse` and `marts`.
+- **Development and CI**: everything is built in the target's single schema, so a developer or a pull request never writes over production.
+
+## Tests and documentation
+
+- Every warehouse and mart model has `unique` and `not_null` tests on its key.
+- The mart and the macro are documented in the `_*__docs.md` files next to them, which feed `dbt docs`.
+- SQL follows the [style guide](_project_docs/style_guide.md).
+
+## CI/CD
+
+Three GitHub Actions workflows run dbt against the database, using credentials stored as repository secrets:
+
+| Workflow | Runs on | What it does |
+|---|---|---|
+| `ci.yml` | every pull request to `main` | `dbt build` into the CI schema, so a change must build and pass its tests before merge. |
+| `post_merge_deploy.yml` | a merged pull request | `dbt build` against production. |
+| `daily_refresh.yml` | manual trigger (the daily schedule is switched off) | Rebuilds the warehouse and marts in production. |
+
+## Run it yourself
+
+You need Python 3.9+, a Postgres database with the raw tables loaded, and a dbt profile named `ssp_analytics`.
+
+```sh
+pip install -r requirements.txt
+dbt deps
+dbt build
+```
+
+`_project_docs/automation/profiles.yml` is the profile the workflows use. It reads `DBT_USER`, `DBT_PASSWORD`, `DATABASE_HOST` and `DATABASE_PORT` from the environment.
+
+## Stack
+
+dbt-core 1.7, dbt-postgres, dbt_utils, Airbyte, GitHub Actions.
