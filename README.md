@@ -10,7 +10,7 @@ I built it in 2024 to practise the full analytics-engineering loop: sources, sta
 
 ## How the data flows
 
-![Data architecture: an NBA stats API and Google Sheets are loaded by Airbyte into raw Postgres schemas; dbt builds staging views, a warehouse star schema of three dimensions and one fact table, and the nba_games_detail mart. dbt tests and GitHub Actions run alongside.](_project_docs/architecture.png)
+![Data architecture: an NBA stats API and Google Sheets are loaded by Airbyte into raw Postgres schemas; dbt builds staging views, a warehouse star schema of three dimensions and one fact table, and the nba_games_detail mart. dbt tests and GitHub Actions run alongside.](_project_docs/architecture-diagram.png)
 
 | Layer | Materialized as | What it does |
 |---|---|---|
